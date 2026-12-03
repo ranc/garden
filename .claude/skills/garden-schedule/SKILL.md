@@ -24,6 +24,7 @@ The path is `/home/pi/garden_config.json` on the Pi, and `test_config.json` in t
 - `start`: `HH:MM` or `HH:MM:SS`, local time.
 - `duration`: seconds, 1 s to 12 h (`MAX_DURATION_SEC`).
 - `name`: up to 40 characters, and may be empty. The UI then shows "Valve N".
+- `suspended`: bool (default false). Rain pause: `expand()` skips a suspended valve, so its schedule never opens it (a running window closes with reason "suspended"); manual overrides still work. Set by `POST /api/suspend` (`ValveMonitor.set_suspended`); `update_valve` keeps the current value when the Setup page's body doesn't include it.
 - There are at most 20 entries per valve. Entries are sorted by start time when saved.
 
 Functions:

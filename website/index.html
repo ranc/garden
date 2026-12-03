@@ -80,6 +80,12 @@ button.ghost-danger { color: var(--danger); border-color: var(--danger); backgro
   flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: 10px; font: inherit;
   border: 1px solid var(--line); background: var(--bg); color: var(--text);
 }
+.suspend-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.card-head + .suspend-row { border-top: 0; padding-top: 0; }
+.suspend-row .valve-title { flex: 1; display: flex; align-items: center; gap: 8px; }
+.suspended { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
+.badge.paused { background: var(--warn-soft); color: var(--text); border: 1px solid var(--warn-line); }
+tr.paused td { opacity: .55; }
 .running { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--on-soft); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
 
 .port { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -198,7 +204,9 @@ button.add { width: 100%; border-style: dashed; margin-bottom: 14px; }
 
   <section id="schedule">
     <h2>Watering schedule</h2>
+    <div class="card" id="suspend-body"></div>
     <div class="card" id="schedule-body"><p class="muted">Loading…</p></div>
+    <p class="muted">Suspend a valve on rainy days: its scheduled watering is skipped (and stopped if running) until you resume it. Manual runs still work. The setting is saved and survives a restart.</p>
     <p class="muted">Change names and watering times in the <a href="#setup">Setup</a> tab. Saved in <code id="config-path">the config file</code>.</p>
   </section>
 
@@ -307,11 +315,17 @@ function renderSchedule(s) {
   for (const valve of s.config.valves)
     for (const e of valve.schedule) rows.push({ valve: valve.id, ...e });
   $("config-path").textContent = s.config_path;
+  const anyOff = s.config.valves.some((c) => c.suspended);
+  $("suspend-body").innerHTML = `<div class="card-head"><h3>${anyOff ? "🌧️ Some schedules are suspended" : "Rain pause"}</h3></div>` +
+    s.config.valves.map((c) => `<div class="suspend-row"><span class="valve-title">${valveTitle(c.id)}</span>` +
+      (c.suspended
+        ? `<span class="badge paused">Suspended</span><button class="primary" data-api="suspend" data-valve="${c.id}" data-suspend="0">Resume</button>`
+        : `<button data-api="suspend" data-valve="${c.id}" data-suspend="1">Suspend</button>`) + `</div>`).join("");
   $("schedule-body").innerHTML = rows.length === 0
     ? `<p class="muted empty">No watering times yet. Add them in the <a href="#setup">Setup</a> tab.</p>`
     : `<table><tr><th>Valve</th><th>Days</th><th>Start</th><th>Duration</th></tr>` +
-      rows.map((r) => `<tr><td><span class="valve-num">${r.valve}</span><span class="name">${esc(valveName(r.valve))}</span></td>` +
-        `<td>${daysStr(r.days)}</td><td>${esc(r.start)}</td><td>${durationStr(r.duration)}</td></tr>`).join("") + `</table>`;
+      rows.map((r) => `<tr${valveConfig(r.valve).suspended ? ' class="paused" title="Suspended"' : ""}><td><span class="valve-num">${r.valve}</span><span class="name">${esc(valveName(r.valve))}</span></td>` +
+        `<td>${daysStr(r.days)}${valveConfig(r.valve).suspended ? " · suspended" : ""}</td><td>${esc(r.start)}</td><td>${durationStr(r.duration)}</td></tr>`).join("") + `</table>`;
 }
 
 function renderManual(s) {
@@ -320,6 +334,10 @@ function renderManual(s) {
   let html = "";
   for (let v = 1; v <= s.num_valves; v++) {
     html += `<div class="card"><div class="card-head"><h3 class="valve-title">${valveTitle(v)}</h3>${badge(s.valves[v - 1], s.targets[v - 1])}</div>`;
+    if (valveConfig(v).suspended) {
+      html += `<div class="suspended"><span>🌧️ Schedule suspended</span>` +
+              `<button data-api="suspend" data-valve="${v}" data-suspend="0">Resume</button></div>`;
+    }
     if (v in left) {
       html += `<div class="running"><span>Manual run · <strong>${durationStr(left[v])}</strong> left</span>` +
               `<button class="ghost-danger" data-api="cancel" data-valve="${v}">Stop</button></div>`;
@@ -600,6 +618,7 @@ document.addEventListener("click", (e) => {
   if (d.sec) body.sec = +d.sec;
   if (d.port) body.port = +d.port;
   if (d.action) body.action = d.action;
+  if (d.suspend) body.suspended = d.suspend === "1";
   post(d.api, body, b);
 });
 

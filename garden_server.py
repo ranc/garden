@@ -131,13 +131,28 @@ class ValveMonitor(threading.Thread):
     def update_valve(self, valve: int, data: Dict) -> str:
         if valve<1 or valve>NUM_VALVES:
             raise ValueError(f"valve must be 1-{NUM_VALVES}, got: {valve}")
-        settings = garden_config.normalize_valve(valve, data)
         with self.lock:
-            config = {"valves": [settings if v["id"]==valve else v for v in self.config["valves"]]}
-            garden_config.save(self.config_path, config)
-            self.lastmtime = os.path.getmtime(self.config_path) # our own write, no need to reload it
-            self.apply_config(config)
+            if "suspended" not in data: # the Setup page doesn't send it, keep the current state
+                data = dict(data, suspended=self.config["valves"][valve-1].get("suspended", False))
+            settings = garden_config.normalize_valve(valve, data)
+            self.save_config({"valves": [settings if v["id"]==valve else v for v in self.config["valves"]]})
         return f"Saved {settings['name'] or f'valve {valve}'}"
+
+    def set_suspended(self, valve: int, suspended: bool) -> str:
+        if valve<1 or valve>NUM_VALVES:
+            raise ValueError(f"valve must be 1-{NUM_VALVES}, got: {valve}")
+        with self.lock:
+            self.save_config({"valves": [dict(v, suspended=suspended) if v["id"]==valve else v
+                                         for v in self.config["valves"]]})
+            name = self.config["valves"][valve-1]["name"] or f"Valve {valve}"
+        self.logger.info(f"Valve {valve} schedule {'suspended' if suspended else 'resumed'}")
+        return f"{name}: schedule {'suspended' if suspended else 'resumed'}"
+
+    def save_config(self, config: Dict):
+        # caller holds self.lock
+        garden_config.save(self.config_path, config)
+        self.lastmtime = os.path.getmtime(self.config_path) # our own write, no need to reload it
+        self.apply_config(config)
 
     def run(self):
         while self.work:
@@ -207,10 +222,11 @@ class ValveMonitor(threading.Thread):
                     next_list.append(override)
             self.override_list = next_list # we do not want to keep overrides once they are done.
             stopped, self.stopped_valves = self.stopped_valves, set()
+            suspended = {v["id"] for v in self.config["valves"] if v.get("suspended")}
 
-        self.change_valves(req_state, manual, stopped)
+        self.change_valves(req_state, manual, stopped, suspended)
 
-    def change_valves(self, req_state: List[bool], manual: set, stopped: set):
+    def change_valves(self, req_state: List[bool], manual: set, stopped: set, suspended: set):
         # request only the valves whose state changed, the drive queue times the actual drives
         for v in range(1, NUM_VALVES+1):
             target = self.queue.target[v]
@@ -221,7 +237,7 @@ class ValveMonitor(threading.Thread):
             elif req_state[v]:
                 reason = "manual" if v in manual else "schedule"
             else:
-                reason = "manual stop" if v in stopped else "watering done"
+                reason = "manual stop" if v in stopped else "suspended" if v in suspended else "watering done"
             self.queue.request(v, req_state[v], reason)
 
 
@@ -315,6 +331,7 @@ def main():
         'port': lambda b: port_cmd(queue, b),
         'alloff': lambda b: all_off(),
         'valve': lambda b: monitor.update_valve(as_int(b, "valve"), b),
+        'suspend': lambda b: monitor.set_suspended(as_int(b, "valve"), b.get("suspended") is True),
     }
     srv = WebServer(http_port, static_dir, get_routes, post_routes)
     # systemd stops us with SIGTERM: turn it into a clean exit so no relay is left powered

@@ -15,6 +15,7 @@ from typing import Dict, List
     days: 1-Sunday .. 7-Saturday, [0] means every day
     start: HH:MM or HH:MM:SS, local time
     duration: seconds
+    suspended: optional, true skips the valve's schedule (rainy days); manual runs still work
 '''
 
 MAX_NAME_LEN = 40
@@ -81,11 +82,11 @@ def normalize_valve(valve_id: int, data: Dict) -> Dict:
         raise ValueError(f"up to {MAX_ENTRIES} watering times per valve")
     entries = [normalize_entry(e, f"watering time {i}") for i, e in enumerate(schedule, 1)]
     entries.sort(key=lambda e: parse_time(e["start"]))
-    return {"id": valve_id, "name": name, "schedule": entries}
+    return {"id": valve_id, "name": name, "schedule": entries, "suspended": data.get("suspended") is True}
 
 
 def default_config(num_valves: int) -> Dict:
-    return {"valves": [{"id": v, "name": "", "schedule": []} for v in range(1, num_valves+1)]}
+    return {"valves": [{"id": v, "name": "", "schedule": [], "suspended": False} for v in range(1, num_valves+1)]}
 
 
 def load(path: str, num_valves: int) -> Dict:
@@ -144,6 +145,8 @@ def expand(config: Dict) -> List[Dict]:
     '''one entry per (valve, day) with start in seconds, for the monitor'''
     ret = []
     for valve in config["valves"]:
+        if valve.get("suspended"):
+            continue
         for entry in valve["schedule"]:
             for day in entry["days"]:
                 ret.append({"valve_no": valve["id"], "sched_day": day,
